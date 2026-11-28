@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TreadSync B2B — Smart Tire Wholesale & FIFO Portal</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: { sans: ['"Inter"', 'sans-serif'] },
+                    colors: {
+                        steel: '#0F172A',
+                        steelLight: '#1E293B',
+                        safety: '#EA580C'
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body { background-color: #F1F5F9; color: #0F172A; }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+    <!-- DARK INDUSTRIAL HEADER -->
+    <header class="bg-steel text-white sticky top-0 z-40 border-b border-slate-800">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+            <div class="flex items-center gap-3">
+                <div class="w-9 h-9 rounded-lg bg-safety text-white flex items-center justify-center font-bold">
+                    <i data-lucide="disc" class="w-5 h-5"></i>
+                </div>
+                <div>
+                    <span class="font-bold text-base tracking-tight">Tread<span class="text-orange-400">Sync</span> B2B</span>
+                    <span class="hidden sm:inline-block text-xs text-slate-400 ml-2 pl-2 border-l border-slate-700">Distributor & Grosir Ban Nasional</span>
+                </div>
+            </div>
+
+            <!-- Tabs Navigasi -->
+            <nav class="flex items-center gap-1 bg-steelLight p-1 rounded-lg border border-slate-700">
+                <button onclick="switchTab('catalog')" id="tab-catalog" class="px-3.5 py-1.5 rounded-md text-xs font-semibold bg-white text-steel transition cursor-pointer">
+                    Stok Gudang & Reorder
+                </button>
+                <button onclick="switchTab('calc')" id="tab-calc" class="px-3.5 py-1.5 rounded-md text-xs font-medium text-slate-300 hover:text-white transition cursor-pointer">
+                    Kalkulator Ukuran Ban
+                </button>
+            </nav>
+
+            <!-- Status Supabase -->
+            <div id="db-pill" class="flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium bg-amber-500/10 text-amber-300 border border-amber-500/30">
+                <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+                <span>Menghubungkan...</span>
+            </div>
+        </div>
+    </header>
+
+    <!-- MAIN CONTENT -->
+    <main class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-7 flex-1">
+
+        <!-- Alert Error Database -->
+        <div id="error-alert" class="hidden mb-6 bg-rose-50 border border-rose-200 text-rose-800 px-4 py-3 rounded-xl text-xs flex items-center justify-between">
+            <span id="error-text">Gagal terhubung ke database.</span>
+            <button onclick="initAll()" class="font-semibold underline ml-4 cursor-pointer">Muat ulang</button>
+        </div>
+
+        <!-- Ringkasan KPI Gudang & FIFO -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-7">
+            <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-2xs">
+                <span class="text-xs font-medium text-slate-500">Total Unit Ban di Gudang</span>
+                <div class="text-2xl font-bold text-steel mt-1" id="kpi-total-units">0</div>
+                <p class="text-[11px] text-slate-400 mt-1">Tersinkronisasi real-time</p>
+            </div>
+
+            <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-2xs">
+                <span class="text-xs font-medium text-slate-500">Peringatan Aging Karet (FIFO)</span>
+                <div class="text-2xl font-bold text-safety mt-1" id="kpi-aging">0 SKU</div>
+                <p class="text-[11px] text-orange-600 mt-1">Produksi ≤ 2022 (Prioritas keluar)</p>
+            </div>
+
+            <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-2xs">
+                <span class="text-xs font-medium text-slate-500">Peringatan Stok Menipis</span>
+                <div class="text-2xl font-bold text-rose-600 mt-1" id="kpi-low">0 SKU</div>
+                <p class="text-[11px] text-slate-400 mt-1">Sisa di bawah 15 unit</p>
+            </div>
+
+            <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-2xs">
+                <span class="text-xs font-medium text-slate-500">Total PO Bengkel Mitra</span>
+                <div class="text-2xl font-bold text-emerald-700 mt-1" id="kpi-orders">0 PO</div>
+                <p class="text-[11px] text-slate-400 mt-1">Transaksi B2B hari ini</p>
+            </div>
+        </div>
+
+        <!-- ======================================================== -->
+        <!-- VIEW 1: KATALOG STOK GUDANG, FIFO AGING & QUICK REORDER  -->
+        <!-- ======================================================== -->
+        <div id="view-catalog" class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+            <!-- Kiri (8 Kolom): Tabel Stok Gudang -->
+            <div class="lg:col-span-8 bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden">
+                <div class="p-5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                        <h2 class="text-base font-bold text-steel">Inventaris Stok Ban & Monitoring DOT</h2>
+                        <p class="text-xs text-slate-500 mt-0.5">Ban dengan tahun produksi lama otomatis ditandai prioritas FIFO agar kualitas karet terjaga.</p>
+                    </div>
+
+                    <!-- Kontrol Mitra & Qty untuk Quick Reorder -->
+                    <div class="flex flex-wrap items-center gap-2 bg-slate-50 p-2 rounded-lg border border-slate-200">
+                        <select id="partner-shop" class="bg-white border border-slate-300 rounded-md px-2.5 py-1.5 text-xs font-medium text-steel focus:outline-none">
+                            <option value="Bengkel Maju Jaya Motor">Mitra: Bengkel Maju Jaya</option>
+                            <option value="Sumber Ban Surabaya">Mitra: Sumber Ban SBY</option>
+                            <option value="AutoPit Stop Sidoarjo">Mitra: AutoPit Stop</option>
+                            <option value="Graha Ban Nusantara">Mitra: Graha Ban</option>
+                        </select>
+                        <div class="flex items-center gap-1">
+                            <span class="text-[11px] text-slate-500 pl-1">Qty:</span>
+                            <input type="number" id="reorder-qty" value="4" min="1" max="50" class="w-14 bg-white border border-slate-300 rounded-md px-2 py-1 text-xs font-bold text-center text-steel">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Bar Filter -->
+                <div class="px-5 py-3 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex items-center gap-2">
+                        <button onclick="setFilter('all')" id="flt-all" class="px-3 py-1 rounded-md text-xs font-semibold bg-steel text-white cursor-pointer">Semua SKU</button>
+                        <button onclick="setFilter('aging')" id="flt-aging" class="px-3 py-1 rounded-md text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Aging Karet (FIFO)</button>
+                        <button onclick="setFilter('low')" id="flt-low" class="px-3 py-1 rounded-md text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer">Stok Menipis</button>
+                    </div>
+
+                    <input type="text" id="search-tire" onkeyup="renderStocks()" placeholder="Cari merek / ukuran (mis. 205/55)..." 
+                        class="bg-white border border-slate-300 rounded-md px-3 py-1.5 text-xs text-steel focus:outline-none focus:border-steel w-56">
+                </div>
+
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left border-collapse">
+                        <thead>
+                            <tr class="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500">
+                                <th class="py-3 px-4 font-semibold">Merek & Ukuran</th>
+                                <th class="py-3 px-4 font-semibold">Tahun (DOT)</th>
+                                <th class="py-3 px-4 font-semibold">Status Kondisi</th>
+                                <th class="py-3 px-4 font-semibold text-right">Sisa Stok</th>
+                                <th class="py-3 px-4 font-semibold text-right">Aksi B2B</th>
+                            </tr>
+                        </thead>
+                        <tbody id="stocks-tbody" class="divide-y divide-slate-100 text-xs">
+                            <!-- Diisi via JS -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Kanan (4 Kolom): Log Pesanan B2B Masuk & Restock Cepat -->
+            <div class="lg:col-span-4 space-y-6">
+                
+                <!-- Panel Riwayat Order B2B -->
+                <div class="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden">
+                    <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+                        <div>
+                            <h3 class="text-sm font-bold text-steel">Pesanan Masuk (B2B Orders)</h3>
+                            <p class="text-[11px] text-slate-400">Otomatis tercatat saat Quick Reorder diklik</p>
+                        </div>
+                        <button onclick="initAll()" class="p-1.5 rounded-md border border-slate-200 text-slate-500 hover:bg-slate-50 cursor-pointer" title="Refresh">
+                            <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                        </button>
+                    </div>
+
+                    <div id="orders-container" class="divide-y divide-slate-100 max-h-[380px] overflow-y-auto">
+                        <!-- Diisi via JS -->
+                    </div>
+                </div>
+
+                <!-- Panel Tambah Stok Masuk (Supplier Restock) -->
+                <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-2xs">
+                    <h3 class="text-sm font-bold text-steel mb-1">Input Kedatangan Ban Pabrik</h3>
+                    <p class="text-[11px] text-slate-500 mb-4">Simulasi penambahan stok baru ke gudang.</p>
+
+                    <form onsubmit="handleAddStock(event)" class="space-y-3 text-xs">
+                        <div class="grid grid-cols-2 gap-2.5">
+                            <div>
+                                <label class="block font-semibold text-slate-700 mb-1">Merek</label>
+                                <select id="new-brand" class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-2 text-steel">
+                                    <option value="Bridgestone">Bridgestone</option>
+                                    <option value="Michelin">Michelin</option>
+                                    <option value="Dunlop">Dunlop</option>
+                                    <option value="GT Radial">GT Radial</option>
+                                    <option value="Hankook">Hankook</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block font-semibold text-slate-700 mb-1">Ukuran Ban</label>
+                                <input type="text" id="new-size" required placeholder="205/55 R16" class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-2 text-steel">
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-2.5">
+                            <div>
+                                <label class="block font-semibold text-slate-700 mb-1">Tahun DOT</label>
+                                <input type="number" id="new-year" value="2026" min="2019" max="2026" required class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-2 text-steel">
+                            </div>
+                            <div>
+                                <label class="block font-semibold text-slate-700 mb-1">Jumlah Unit</label>
+                                <input type="number" id="new-qty" value="20" min="1" max="500" required class="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-2 text-steel">
+                            </div>
+                        </div>
+
+                        <button type="submit" class="w-full bg-steel hover:bg-slate-800 text-white font-semibold py-2 rounded-lg transition cursor-pointer">
+                            + Tambah ke Gudang
+                        </button>
+                    </form>
+                </div>
+
+            </div>
+        </div>
+
+        <!-- ======================================================== -->
+        <!-- VIEW 2: KALKULATOR REKOMENDASI UKURAN BAN (PLUS-SIZING)  -->
+        <!-- ======================================================== -->
+        <div id="view-calc" class="hidden max-w-4xl mx-auto">
+            <div class="bg-white rounded-xl border border-slate-200 p-6 sm:p-8 shadow-2xs">
+                <div class="border-b border-slate-200 pb-5 mb-6">
+                    <h2 class="text-lg font-bold text-steel">Kalkulator Konversi & Rekomendasi Ukuran Ban</h2>
+                    <p class="text-xs text-slate-500 mt-1">Bantu mitra bengkel mencari ukuran ban pengganti yang aman jika stok ukuran standar sedang kosong (toleransi selisih diameter maksimal ±3%).</p>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
+                    <!-- Ukuran Standar OEM -->
+                    <div class="bg-slate-50 p-5 rounded-xl border border-slate-200 space-y-4">
+                        <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500">1. Ukuran Ban Standar (OEM)</h3>
+                        <div class="grid grid-cols-3 gap-3 text-xs">
+                            <div>
+                                <label class="block font-semibold text-slate-700 mb-1">Lebar (mm)</label>
+                                <input type="number" id="oem-width" value="185" oninput="calculateTire()" class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 font-bold text-steel">
+                            </div>
+                            <div>
+                                <label class="block font-semibold text-slate-700 mb-1">Aspek Rasio</label>
+                                <input type="number" id="oem-aspect" value="65" oninput="calculateTire()" class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 font-bold text-steel">
+                            </div>
+                            <div>
+                                <label class="block font-semibold text-slate-700 mb-1">Ring (Inch)</label>
+                                <input type="number" id="oem-rim" value="15" oninput="calculateTire()" class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 font-bold text-steel">
+                            </div>
+                        </div>
+                        <div class="pt-2 text-xs text-slate-600 flex justify-between">
+                            <span>Diameter Total OEM:</span>
+                            <strong id="res-oem-dia" class="font-mono text-steel">621.5 mm</strong>
+                        </div>
+                    </div>
+
+                    <!-- Ukuran Pengganti (Upgrade / Alternatif) -->
+                    <div class="bg-orange-50/40 p-5 rounded-xl border border-orange-200 space-y-4">
+                        <h3 class="text-xs font-bold uppercase tracking-wider text-safety">2. Ukuran Ban Alternatif / Pengganti</h3>
+                        <div class="grid grid-cols-3 gap-3 text-xs">
+                            <div>
+                                <label class="block font-semibold text-slate-700 mb-1">Lebar (mm)</label>
+                                <input type="number" id="alt-width" value="195" oninput="calculateTire()" class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 font-bold text-steel">
+                            </div>
+                            <div>
+                                <label class="block font-semibold text-slate-700 mb-1">Aspek Rasio</label>
+                                <input type="number" id="alt-aspect" value="60" oninput="calculateTire()" class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 font-bold text-steel">
+                            </div>
+                            <div>
+                                <label class="block font-semibold text-slate-700 mb-1">Ring (Inch)</label>
+                                <input type="number" id="alt-rim" value="15" oninput="calculateTire()" class="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 font-bold text-steel">
+                            </div>
+                        </div>
+                        <div class="pt-2 text-xs text-slate-600 flex justify-between">
+                            <span>Diameter Total Alternatif:</span>
+                            <strong id="res-alt-dia" class="font-mono text-steel">615.0 mm</strong>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Hasil Perhitungan & Cek Ketersediaan di Gudang -->
+                <div id="calc-verdict-box" class="mt-6 p-5 rounded-xl border border-emerald-200 bg-emerald-50 flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                        <span id="calc-status-badge" class="inline-block px-2.5 py-0.5 rounded text-[11px] font-bold bg-emerald-600 text-white mb-1">AMAN DIGUNAKAN</span>
+                        <h4 id="calc-diff-text" class="text-sm font-bold text-slate-900">Selisih Diameter: -1.05% (Dalam batas aman ±3%)</h4>
+                        <p id="calc-speedo-text" class="text-xs text-slate-600 mt-0.5">Pembacaan speedometer tetap akurat dan tidak mentok fender.</p>
+                    </div>
+                    <button onclick="searchCalculatedSize()" class="px-4 py-2 rounded-lg bg-steel hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer">
+                        Cek Stok Ukuran Ini di Gudang →
+                    </button>
+                </div>
+            </div>
+        </div>
+
+    </main>
+
+    <script>
+        lucide.createIcons();
+
+        // Konfigurasi Supabase (Menggunakan Project yang Sama)
+        const SUPABASE_URL = 'https://wjppbyyvihrvzblwnhwa.supabase.co';
+        const SUPABASE_ANON_KEY = 'sb_publishable_V0x8WZespiWVEZi2AWqyNQ_2GiludSy';
+        const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+        const CURRENT_YEAR = 2026;
+        let isOnline = false;
+        let activeFilter = 'all';
+        let stocksData = [];
+        let ordersData = [];
+
+        // Fallback data lokal jika tabel belum dibuat
+        let fallbackStocks = [
+            { id: 1, sku_code: 'TYR-BS-01', brand: 'Bridgestone', pattern_name: 'Turanza T005A', size: '205/55 R16', production_year: 2026, stock_qty: 48, wholesale_price: 1150000 },
+            { id: 2, sku_code: 'TYR-DL-02', brand: 'Dunlop', pattern_name: 'SP Sport LM705', size: '185/65 R15', production_year: 2022, stock_qty: 19, wholesale_price: 760000 },
+            { id: 3, sku_code: 'TYR-MC-03', brand: 'Michelin', pattern_name: 'Primacy 4 ST', size: '215/55 R17', production_year: 2025, stock_qty: 9, wholesale_price: 1680000 },
+            { id: 4, sku_code: 'TYR-GT-04', brand: 'GT Radial', pattern_name: 'Champiro Eco', size: '175/65 R14', production_year: 2021, stock_qty: 12, wholesale_price: 540000 }
+        ];
+
+        let fallbackOrders = [
+            { id: 1, po_number: 'PO-9041', shop_name: 'Bengkel Maju Jaya Motor', tire_info: 'Bridgestone 205/55 R16 (DOT 2026)', qty: 8, total_amount: 9200000, status: 'Siap Kirim' }
+        ];
+
+        function formatRupiah(num) {
+            return 'Rp ' + Number(num).toLocaleString('id-ID');
+        }
+
+        function setDbStatus(connected, msg = '') {
+            const pill = document.getElementById('db-pill');
+            const alertBox = document.getElementById('error-alert');
+            if (connected) {
+                isOnline = true;
+                pill.className = "flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30";
+                pill.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span><span>Supabase Live</span>`;
+                alertBox.classList.add('hidden');
+            } else {
+                isOnline = false;
+                pill.className = "flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30";
+                pill.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400"></span><span>Mode Lokal</span>`;
+                if (msg) {
+                    document.getElementById('error-text').innerText = msg;
+                    alertBox.classList.remove('hidden');
+                }
+            }
+        }
+
+        // Ambil Stok Ban dari Supabase
+        async function fetchStocks() {
+            const { data, error } = await supabaseClient
+                .from('tire_stocks')
+                .select('*')
+                .order('production_year', { ascending: true }); // FIFO: Tahun terlama di atas
+
+            if (error) {
+                setDbStatus(false, `Database Error: ${error.message}. Jalankan SQL pembuatan tabel 'tire_stocks' & 'b2b_orders' di Supabase.`);
+                stocksData = fallbackStocks;
+                renderStocks();
+                return;
+            }
+
+            setDbStatus(true);
+            stocksData = data;
+            renderStocks();
+        }
+
+        // Ambil Pesanan B2B
+        async function fetchOrders() {
+            const { data, error } = await supabaseClient
+                .from('b2b_orders')
+                .select('*')
+                .order('created_at', { ascending: false })
+                .limit(20);
+
+            if (error) {
+                ordersData = fallbackOrders;
+                renderOrders();
+                return;
+            }
+
+            ordersData = data;
+            renderOrders();
+        }
+
+        function setFilter(type) {
+            activeFilter = type;
+            ['all', 'aging', 'low'].forEach(f => {
+                const btn = document.getElementById(`flt-${f}`);
+                btn.className = (f === type)
+                    ? "px-3 py-1 rounded-md text-xs font-semibold bg-steel text-white cursor-pointer"
+                    : "px-3 py-1 rounded-md text-xs font-medium bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer";
+            });
+            renderStocks();
+        }
+
+        // Render Tabel Stok & Hitung KPI
+        function renderStocks() {
+            const tbody = document.getElementById('stocks-tbody');
+            const keyword = document.getElementById('search-tire').value.toLowerCase();
+            tbody.innerHTML = '';
+
+            let totalUnits = 0;
+            let agingCount = 0;
+            let lowCount = 0;
+
+            stocksData.forEach(item => {
+                totalUnits += item.stock_qty;
+                if (CURRENT_YEAR - item.production_year >= 4) agingCount++;
+                if (item.stock_qty < 15) lowCount++;
+            });
+
+            document.getElementById('kpi-total-units').innerText = totalUnits + ' Unit';
+            document.getElementById('kpi-aging').innerText = agingCount + ' SKU';
+            document.getElementById('kpi-low').innerText = lowCount + ' SKU';
+
+            const filtered = stocksData.filter(item => {
+                const isAging = (CURRENT_YEAR - item.production_year) >= 4;
+                const isLow = item.stock_qty < 15;
+                const matchesSearch = item.brand.toLowerCase().includes(keyword) || item.size.toLowerCase().includes(keyword) || item.pattern_name.toLowerCase().includes(keyword);
+
+                if (!matchesSearch) return false;
+                if (activeFilter === 'aging') return isAging;
+                if (activeFilter === 'low') return isLow;
+                return true;
+            });
+
+            filtered.forEach(item => {
+                const age = CURRENT_YEAR - item.production_year;
+                const isAging = age >= 4;
+                const isLow = item.stock_qty < 15;
+
+                let badges = '';
+                if (isAging) {
+                    badges += `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-orange-100 text-orange-800 border border-orange-200 mr-1">
+                        Aging (${age} Thn) • FIFO
+                    </span>`;
+                }
+                if (isLow) {
+                    badges += `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-700 border border-rose-200">
+                        Stok Menipis
+                    </span>`;
+                }
+                if (!isAging && !isLow) {
+                    badges = `<span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        Karet Prima
+                    </span>`;
+                }
+
+                const btnDisabled = item.stock_qty <= 0 ? 'disabled opacity-40 cursor-not-allowed' : 'hover:bg-orange-700 cursor-pointer';
+
+                tbody.innerHTML += `
+                    <tr class="hover:bg-slate-50/90 transition">
+                        <td class="py-3.5 px-4">
+                            <div class="font-bold text-steel">${item.brand} <span class="font-mono text-orange-700">${item.size}</span></div>
+                            <div class="text-[11px] text-slate-500">${item.pattern_name} • ${formatRupiah(item.wholesale_price)}/unit</div>
+                        </td>
+                        <td class="py-3.5 px-4 font-mono font-semibold ${isAging ? 'text-safety' : 'text-slate-700'}">
+                            DOT ${item.production_year}
+                        </td>
+                        <td class="py-3.5 px-4">${badges}</td>
+                        <td class="py-3.5 px-4 text-right font-mono font-bold ${isLow ? 'text-rose-600' : 'text-steel'}">
+                            ${item.stock_qty} pcs
+                        </td>
+                        <td class="py-3.5 px-4 text-right">
+                            <button onclick="quickReorder(${item.id})" ${btnDisabled}
+                                class="px-3 py-1.5 rounded-lg bg-safety text-white text-[11px] font-semibold transition shadow-2xs">
+                                Quick Reorder
+                            </button>
+                        </td>
+                    </tr>
+                `;
+            });
+        }
+
+        // Fitur Demo Utama: Quick Reorder (Kurangi Stok + Catat PO Baru)
+        async function quickReorder(tireId) {
+            const tire = stocksData.find(t => t.id === tireId);
+            if (!tire) return;
+
+            const orderQty = Math.max(1, parseInt(document.getElementById('reorder-qty').value) || 4);
+            if (tire.stock_qty < orderQty) {
+                alert(`Stok tidak mencukupi. Sisa stok ${tire.brand} ${tire.size} hanya ${tire.stock_qty} pcs.`);
+                return;
+            }
+
+            const shopName = document.getElementById('partner-shop').value;
+            const poNumber = 'PO-' + Math.floor(1000 + Math.random() * 9000);
+            const totalAmount = orderQty * tire.wholesale_price;
+            const updatedQty = tire.stock_qty - orderQty;
+
+            const newOrder = {
+                po_number: poNumber,
+                shop_name: shopName,
+                tire_info: `${tire.brand} ${tire.size} (DOT ${tire.production_year})`,
+                qty: orderQty,
+                total_amount: totalAmount,
+                status: 'Diproses Gudang'
+            };
+
+            if (isOnline) {
+                // 1. Update stok berkurang
+                const { error: updErr } = await supabaseClient
+                    .from('tire_stocks')
+                    .update({ stock_qty: updatedQty })
+                    .eq('id', tireId);
+
+                // 2. Insert order B2B baru
+                const { error: insErr } = await supabaseClient
+                    .from('b2b_orders')
+                    .insert([newOrder]);
+
+                if (!updErr && !insErr) {
+                    fetchStocks();
+                    fetchOrders();
+                    return;
+                }
+            }
+
+            // Fallback lokal
+            fallbackStocks = fallbackStocks.map(s => s.id === tireId ? { ...s, stock_qty: updatedQty } : s);
+            fallbackOrders.unshift({ id: Date.now(), ...newOrder });
+            stocksData = fallbackStocks;
+            ordersData = fallbackOrders;
+            renderStocks();
+            renderOrders();
+        }
+
+        // Tambah Kedatangan Stok Baru
+        async function handleAddStock(e) {
+            e.preventDefault();
+            const brand = document.getElementById('new-brand').value;
+            const size = document.getElementById('new-size').value.trim().toUpperCase();
+            const production_year = parseInt(document.getElementById('new-year').value);
+            const stock_qty = parseInt(document.getElementById('new-qty').value);
+
+            const newItem = {
+                sku_code: 'TYR-' + Math.floor(100 + Math.random() * 900),
+                brand,
+                pattern_name: 'Standard Series',
+                size,
+                production_year,
+                stock_qty,
+                wholesale_price: 950000
+            };
+
+            if (isOnline) {
+                const { error } = await supabaseClient.from('tire_stocks').insert([newItem]);
+                if (!error) {
+                    document.getElementById('new-size').value = '';
+                    fetchStocks();
+                    return;
+                }
+            }
+
+            fallbackStocks.unshift({ id: Date.now(), ...newItem });
+            stocksData = fallbackStocks;
+            document.getElementById('new-size').value = '';
+            renderStocks();
+        }
+
+        // Render Daftar Pesanan B2B
+        function renderOrders() {
+            const container = document.getElementById('orders-container');
+            container.innerHTML = '';
+            document.getElementById('kpi-orders').innerText = ordersData.length + ' PO';
+
+            ordersData.forEach(o => {
+                container.innerHTML += `
+                    <div class="p-4 hover:bg-slate-50 transition">
+                        <div class="flex items-center justify-between">
+                            <span class="font-mono text-xs font-bold text-steel">${o.po_number}</span>
+                            <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">${o.status}</span>
+                        </div>
+                        <p class="text-xs font-bold text-slate-800 mt-1">${o.shop_name}</p>
+                        <p class="text-[11px] text-slate-600 mt-0.5">${o.tire_info} • <strong>${o.qty} pcs</strong></p>
+                        <p class="text-[11px] font-mono font-semibold text-emerald-700 mt-1">${formatRupiah(o.total_amount)}</p>
+                    </div>
+                `;
+            });
+        }
+
+        // Kalkulator Konversi Ukuran Ban
+        function calculateTire() {
+            const w1 = parseFloat(document.getElementById('oem-width').value) || 0;
+            const a1 = parseFloat(document.getElementById('oem-aspect').value) || 0;
+            const r1 = parseFloat(document.getElementById('oem-rim').value) || 0;
+
+            const w2 = parseFloat(document.getElementById('alt-width').value) || 0;
+            const a2 = parseFloat(document.getElementById('alt-aspect').value) || 0;
+            const r2 = parseFloat(document.getElementById('alt-rim').value) || 0;
+
+            const dia1 = (w1 * (a1 / 100) * 2) + (r1 * 25.4);
+            const dia2 = (w2 * (a2 / 100) * 2) + (r2 * 25.4);
+
+            document.getElementById('res-oem-dia').innerText = dia1.toFixed(1) + ' mm';
+            document.getElementById('res-alt-dia').innerText = dia2.toFixed(1) + ' mm';
+
+            if (dia1 <= 0 || dia2 <= 0) return;
+
+            const diffPercent = ((dia2 - dia1) / dia1) * 100;
+            const isSafe = Math.abs(diffPercent) <= 3.0;
+
+            const box = document.getElementById('calc-verdict-box');
+            const badge = document.getElementById('calc-status-badge');
+            const diffText = document.getElementById('calc-diff-text');
+            const speedoText = document.getElementById('calc-speedo-text');
+
+            diffText.innerText = `Selisih Diameter: ${diffPercent > 0 ? '+' : ''}${diffPercent.toFixed(2)}% (Batas toleransi ±3.0%)`;
+
+            if (isSafe) {
+                box.className = "mt-6 p-5 rounded-xl border border-emerald-200 bg-emerald-50 flex flex-wrap items-center justify-between gap-4";
+                badge.className = "inline-block px-2.5 py-0.5 rounded text-[11px] font-bold bg-emerald-600 text-white mb-1";
+                badge.innerText = "AMAN DIGUNAKAN";
+                speedoText.innerText = "Pembacaan speedometer tetap akurat dan aman dari gesekan fender.";
+            } else {
+                box.className = "mt-6 p-5 rounded-xl border border-rose-200 bg-rose-50 flex flex-wrap items-center justify-between gap-4";
+                badge.className = "inline-block px-2.5 py-0.5 rounded text-[11px] font-bold bg-rose-600 text-white mb-1";
+                badge.innerText = "TIDAK DISARANKAN (> 3%)";
+                speedoText.innerText = "Selisih terlalu besar, berisiko mengganggu akurasi speedometer dan suspensi.";
+            }
+        }
+
+        function searchCalculatedSize() {
+            const w2 = document.getElementById('alt-width').value;
+            const a2 = document.getElementById('alt-aspect').value;
+            switchTab('catalog');
+            const searchInput = document.getElementById('search-tire');
+            searchInput.value = `${w2}/${a2}`;
+            renderStocks();
+        }
+
+        function switchTab(tab) {
+            const isCat = tab === 'catalog';
+            document.getElementById('view-catalog').classList.toggle('hidden', !isCat);
+            document.getElementById('view-calc').classList.toggle('hidden', isCat);
+
+            document.getElementById('tab-catalog').className = isCat
+                ? "px-3.5 py-1.5 rounded-md text-xs font-semibold bg-white text-steel transition cursor-pointer"
+                : "px-3.5 py-1.5 rounded-md text-xs font-medium text-slate-300 hover:text-white transition cursor-pointer";
+
+            document.getElementById('tab-calc').className = !isCat
+                ? "px-3.5 py-1.5 rounded-md text-xs font-semibold bg-white text-steel transition cursor-pointer"
+                : "px-3.5 py-1.5 rounded-md text-xs font-medium text-slate-300 hover:text-white transition cursor-pointer";
+        }
+
+        function initAll() {
+            fetchStocks();
+            fetchOrders();
+        }
+
+        // Real-time listeners Supabase
+        supabaseClient
+            .channel('public:tire_b2b')
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'tire_stocks' }, () => fetchStocks())
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'b2b_orders' }, () => fetchOrders())
+            .subscribe();
+
+        calculateTire();
+        initAll();
+    </script>
+</body>
+</html>
